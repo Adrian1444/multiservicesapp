@@ -1,0 +1,135 @@
+services:
+  auth-api: #authentication service
+    container_name: auth-api
+    build:
+      dockerfile: authservice/Dockerfile
+      context: .
+    restart: always
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - JWT_KEY=${JWT_KEY}
+
+  nginx: #load balancer using nginx
+    container_name: nginx
+    build:
+      dockerfile: Dockerfile
+      context: nginx
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - auth-api
+      - matches-api
+      - tickets-api
+
+  database: #database for everything
+    container_name: database
+    image: mongo:7.0
+    restart: always
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=admin
+      - MONGO_INITDB_DATABASE=database
+
+  matches-api: #matches service
+    container_name: matches-api
+    build:
+      dockerfile: matches-service/Dockerfile
+      context: .
+    restart: always
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+
+  tickets-api: #ticket service
+    container_name: tickets-api
+    build:
+      dockerfile: tickets-service/Dockerfile
+      context: .
+    restart: always
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - JWT_KEY=${JWT_KEY}
+    depends_on:
+      - kafka
+
+  zookeeper:
+    container_name: zookeeper
+    image: confluentinc/cp-zookeeper
+    restart: always
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+
+  kafka:
+    container_name: kafka
+    image: confluentinc/cp-kafka:7.6.1
+    restart: always
+    depends_on:
+      - zookeeper
+    ports:
+      - "29092:29092"   # for your host (Windows)
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+
+      # Two listeners:
+      # - INTERNAL for other containers (kafka:9092)
+      # - EXTERNAL for your PC (localhost:29092)
+      KAFKA_LISTENERS: "INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:9092,EXTERNAL://localhost:29092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+
+  invoices-api: #invoices service
+    container_name: invoices-api
+    build:
+      dockerfile: invoices-service/Dockerfile
+      context: .
+    restart: always
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - RABBITMQ_CONNECT=${RABBITMQ_CONNECT}
+    depends_on:
+      - kafka
+      - rabbitmq
+
+  email-api:
+    container_name: email-api
+    build:
+      dockerfile: email-service/Dockerfile
+      context: .
+    restart: always
+    environment:
+      - RABBITMQ_CONNECT=${RABBITMQ_CONNECT}
+    depends_on:
+      - rabbitmq
+
+  rabbitmq:
+    image: rabbitmq:management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"    # RabbitMQ messaging port
+      - "15672:15672"  # RabbitMQ management UI port
+    environment:
+      RABBITMQ_DEFAULT_USER: admin  # Set a custom username
+      RABBITMQ_DEFAULT_PASS: admin123  # Set a custom password
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq  # Persistent storage for RabbitMQ data
+
+  frontend:
+    container_name: frontend-service
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+
+volumes:
+  rabbitmq_data:
+
